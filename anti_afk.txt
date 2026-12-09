@@ -1,0 +1,184 @@
+-- Roblox Anti-AFK + status menu (executor / LocalScript)
+local Players = game:GetService("Players")
+local VirtualUser = game:GetService("VirtualUser")
+local VIM = game:GetService("VirtualInputManager")
+local UIS = game:GetService("UserInputService")
+local player = Players.LocalPlayer
+
+local env = (getgenv and getgenv()) or _G
+if env.__AntiAFK_Stop then env.__AntiAFK_Stop() end -- stop old copy
+
+local PULSE_INTERVAL = 25
+local running, enabled = true, true
+local startTime = os.clock()
+local nextPulse = os.clock() + PULSE_INTERVAL
+local pulses = 0
+
+-- ===== core =====
+local function pulse()
+    pulses += 1
+    nextPulse = os.clock() + PULSE_INTERVAL
+    pcall(function()
+        VIM:SendKeyEvent(true, Enum.KeyCode.LeftShift, false, game)
+        task.wait(0.05)
+        VIM:SendKeyEvent(false, Enum.KeyCode.LeftShift, false, game)
+        VIM:SendMouseMoveEvent(5, 5, game)
+    end)
+end
+
+local idledConn = player.Idled:Connect(function()
+    if not enabled then return end
+    VirtualUser:CaptureController()
+    VirtualUser:ClickButton2(Vector2.new(0, 0))
+end)
+
+-- ===== gui =====
+local function make(class, props, parent)
+    local o = Instance.new(class)
+    for k, v in pairs(props) do o[k] = v end
+    o.Parent = parent
+    return o
+end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "AntiAFKMenu"
+gui.ResetOnSpawn = false
+gui.DisplayOrder = 999
+local ok = pcall(function()
+    gui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
+end)
+if not ok or not gui.Parent then
+    gui.Parent = player:WaitForChild("PlayerGui")
+end
+
+local FULL, MINI = UDim2.fromOffset(230, 132), UDim2.fromOffset(230, 32)
+local frame = make("Frame", {
+    Size = FULL, Position = UDim2.new(0, 12, 0, 60),
+    BackgroundColor3 = Color3.fromRGB(24, 24, 30),
+    BorderSizePixel = 0, Active = true, ClipsDescendants = true,
+}, gui)
+make("UICorner", {CornerRadius = UDim.new(0, 10)}, frame)
+
+local title = make("Frame", {
+    Size = UDim2.new(1, 0, 0, 32),
+    BackgroundColor3 = Color3.fromRGB(36, 36, 46), BorderSizePixel = 0,
+}, frame)
+local dot = make("Frame", {
+    Size = UDim2.fromOffset(10, 10), Position = UDim2.new(0, 10, 0, 11),
+    BackgroundColor3 = Color3.fromRGB(70, 220, 120), BorderSizePixel = 0,
+}, title)
+make("UICorner", {CornerRadius = UDim.new(1, 0)}, dot)
+make("TextLabel", {
+    Text = "Anti-AFK", Font = Enum.Font.GothamBold, TextSize = 14,
+    TextColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 1,
+    Position = UDim2.new(0, 28, 0, 0), Size = UDim2.new(1, -90, 1, 0),
+    TextXAlignment = Enum.TextXAlignment.Left,
+}, title)
+
+local function smallBtn(text, xOff)
+    return make("TextButton", {
+        Text = text, Font = Enum.Font.GothamBold, TextSize = 16,
+        TextColor3 = Color3.new(1, 1, 1),
+        BackgroundColor3 = Color3.fromRGB(52, 52, 66), BorderSizePixel = 0,
+        Size = UDim2.fromOffset(26, 24), Position = UDim2.new(1, xOff, 0, 4),
+    }, title)
+end
+local minBtn = smallBtn("-", -62)
+local closeBtn = smallBtn("X", -32)
+make("UICorner", {CornerRadius = UDim.new(0, 6)}, minBtn)
+make("UICorner", {CornerRadius = UDim.new(0, 6)}, closeBtn)
+
+local function label(y)
+    return make("TextLabel", {
+        Text = "", Font = Enum.Font.GothamMedium, TextSize = 13,
+        TextColor3 = Color3.fromRGB(215, 215, 225), BackgroundTransparency = 1,
+        Position = UDim2.new(0, 12, 0, y), Size = UDim2.new(1, -24, 0, 18),
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, frame)
+end
+local statusLbl, uptimeLbl, nextLbl = label(38), label(58), label(78)
+
+local toggleBtn = make("TextButton", {
+    Text = "Pause", Font = Enum.Font.GothamBold, TextSize = 14,
+    TextColor3 = Color3.new(1, 1, 1),
+    BackgroundColor3 = Color3.fromRGB(200, 70, 70), BorderSizePixel = 0,
+    Position = UDim2.new(0, 12, 0, 98), Size = UDim2.new(1, -24, 0, 28),
+}, frame)
+make("UICorner", {CornerRadius = UDim.new(0, 8)}, toggleBtn)
+
+-- drag (mouse + touch)
+local dragging, dragStart, startPos
+title.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragging, dragStart, startPos = true, input.Position, frame.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then dragging = false end
+        end)
+    end
+end)
+local dragConn = UIS.InputChanged:Connect(function(input)
+    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch) then
+        local d = input.Position - dragStart
+        frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X,
+                                   startPos.Y.Scale, startPos.Y.Offset + d.Y)
+    end
+end)
+
+-- buttons
+local minimized = false
+minBtn.Activated:Connect(function()
+    minimized = not minimized
+    frame.Size = minimized and MINI or FULL
+end)
+toggleBtn.Activated:Connect(function()
+    enabled = not enabled
+    if enabled then nextPulse = os.clock() + PULSE_INTERVAL end
+end)
+
+local function stop()
+    running = false
+    idledConn:Disconnect()
+    dragConn:Disconnect()
+    gui:Destroy()
+    env.__AntiAFK_Stop = nil
+end
+env.__AntiAFK_Stop = stop
+closeBtn.Activated:Connect(stop)
+
+-- update loop
+local function fmt(s)
+    s = math.floor(s)
+    return string.format("%02d:%02d:%02d", s // 3600, (s % 3600) // 60, s % 60)
+end
+
+task.spawn(function()
+    local tick = 0
+    while running do
+        tick += 1
+        local now = os.clock()
+        if enabled and now >= nextPulse then pulse() end
+
+        if enabled then
+            statusLbl.Text = "RUNNING"
+            statusLbl.TextColor3 = Color3.fromRGB(70, 220, 120)
+            dot.BackgroundColor3 = Color3.fromRGB(70, 220, 120)
+            dot.BackgroundTransparency = (tick % 2 == 0) and 0 or 0.6 -- blinking = alive
+            nextLbl.Text = string.format("Next pulse %ds  |  Sent: %d",
+                math.max(0, math.ceil(nextPulse - now)), pulses)
+            toggleBtn.Text = "Pause"
+            toggleBtn.BackgroundColor3 = Color3.fromRGB(200, 70, 70)
+        else
+            statusLbl.Text = "PAUSED"
+            statusLbl.TextColor3 = Color3.fromRGB(240, 170, 60)
+            dot.BackgroundColor3 = Color3.fromRGB(240, 170, 60)
+            dot.BackgroundTransparency = 0
+            nextLbl.Text = "Sent: " .. pulses
+            toggleBtn.Text = "Resume"
+            toggleBtn.BackgroundColor3 = Color3.fromRGB(70, 170, 100)
+        end
+        uptimeLbl.Text = "Uptime " .. fmt(now - startTime)
+        task.wait(0.5)
+    end
+end)
